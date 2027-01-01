@@ -14,7 +14,7 @@ from typing import List, Optional
 
 import numpy as np
 
-from .bootstrap import stationary_indices
+from .bootstrap import Block, resolve_block, stationary_indices
 
 
 def _table(table, versions: int = 2) -> np.ndarray:
@@ -39,7 +39,7 @@ def _score(total, squares, n):
     return np.where(flat, 0.0, mean / np.sqrt(np.where(flat, 1.0, variance)))
 
 
-def reality_check(table, *, samples: int = 5000, block: Optional[float] = None,
+def reality_check(table, *, samples: int = 5000, block: Block = None,
                   seed: Optional[int] = None) -> float:
     """Chance that the best version looks this good if none of them has an edge.
 
@@ -49,6 +49,7 @@ def reality_check(table, *, samples: int = 5000, block: Optional[float] = None,
     Rows are resampled together, so versions that behave alike are handled correctly.
     """
     x = _table(table, 1)
+    block = resolve_block(x, block)
     n = x.shape[0]
     means, squares = x.mean(axis=0), x ** 2
     best = sharpes(x).max()

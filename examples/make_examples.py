@@ -37,3 +37,14 @@ days = days[np.is_busday(days)][:500]
 versions = trades(rng, 0.5, (500, 40))
 save("versions.csv", ["date"] + [f"v{i}" for i in range(1, 41)],
      ([str(day), *row] for day, row in zip(days, versions)))
+
+# 30 versions over 750 days: 2 with a true 58% win rate, as in edge.csv, 8 with 45%, the rest coin flips.
+days = np.arange("2023-01-02", "2026-12-31", dtype="datetime64[D]")
+days = days[np.is_busday(days)][:750]
+rates = [0.5] * 30
+rates[6], rates[17] = 0.58, 0.58
+for i in (2, 9, 12, 20, 23, 25, 27, 29):
+    rates[i] = 0.45
+mixed = np.column_stack([trades(rng, rate, 750) for rate in rates])
+save("mixed.csv", ["date"] + [f"v{i}" for i in range(1, 31)],
+     ([str(day), *row] for day, row in zip(days, mixed)))

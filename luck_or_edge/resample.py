@@ -5,7 +5,7 @@ from typing import Optional
 
 import numpy as np
 
-from .bootstrap import stationary_indices
+from .bootstrap import Block, resolve_block, stationary_indices
 
 
 def max_drawdown(results) -> np.ndarray:
@@ -26,7 +26,7 @@ class MeanTest:
     p_value: float
 
 
-def mean_test(results, *, samples: int = 5000, block: Optional[float] = None,
+def mean_test(results, *, samples: int = 5000, block: Block = None,
               confidence: float = 0.95, seed: Optional[int] = None) -> MeanTest:
     """Confidence interval for the average, and the chance of it if the true average were zero.
 
@@ -34,6 +34,7 @@ def mean_test(results, *, samples: int = 5000, block: Optional[float] = None,
     to average zero, whose average is at least as good as the one observed.
     """
     x = np.asarray(results, dtype=float)
+    block = resolve_block(x, block)
     rng = np.random.default_rng(seed)
     means = np.concatenate([x[i].mean(axis=1) for i in stationary_indices(x.size, samples, rng, block)])
     mean = float(x.mean())
@@ -60,9 +61,10 @@ class Outlook:
         return float(np.quantile(self.drawdowns, quantile))
 
 
-def outlook(results, *, samples: int = 5000, block: Optional[float] = None,
+def outlook(results, *, samples: int = 5000, block: Block = None,
             points: int = 120, seed: Optional[int] = None) -> Outlook:
     x = np.asarray(results, dtype=float)
+    block = resolve_block(x, block)
     rng = np.random.default_rng(seed)
     steps = np.unique(np.linspace(1, x.size, min(points, x.size)).astype(int))
     drawdowns, totals, paths = [], [], []

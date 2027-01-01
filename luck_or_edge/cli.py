@@ -1,4 +1,4 @@
-"""Command line: luck-or-edge check | compare | size | breakeven | odds."""
+"""Command line: luck-or-edge check | compare | haircut | size | breakeven | odds."""
 
 import argparse
 import json
@@ -9,8 +9,23 @@ from . import __version__
 from .accounts import (DRAWDOWN_MODES, POINT_VALUES, AccountRules, breakeven_win_rate,
                        expectancy, position_size, simulate, trade_outcomes)
 from .files import read_trades, read_versions
+from .multiple import haircut_sharpe, haircut_sharpes
 from .page import to_html
 from .report import check_trades, check_versions
+from .versions import sharpes
+
+
+def _block(text):
+    """--block: a number of 1 or more, or "auto"."""
+    if text.strip().lower() == "auto":
+        return "auto"
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError('must be a number of 1 or more, or "auto"') from None
+    if not value >= 1:
+        raise argparse.ArgumentTypeError('must be a number of 1 or more, or "auto"')
+    return value
 
 
 def _money(value):
@@ -50,7 +65,34 @@ def _cmd_compare(args):
         print(f"Ignored columns without numbers: {', '.join(ignored)}", file=sys.stderr)
     _deliver(check_versions(names, table, title=args.title or os.path.basename(args.file),
                             samples=args.samples, block=args.block, blocks=args.blocks,
-                            steps=args.steps, seed=args.seed), args)
+                            steps=args.steps, groups=args.groups, test_groups=args.test_groups,
+                            horizon=args.horizon, embargo=args.embargo, seed=args.seed), args)
+
+
+def _cmd_haircut(args):
+    if args.file:
+        names, table, ignored = read_versions(args.file)
+        if ignored:
+            print(f"Ignored columns without numbers: {', '.join(ignored)}", file=sys.stderr)
+        cuts = haircut_sharpes(sharpes(table), table.shape[0], args.method)
+        width = max(7, *(len(str(name)) for name in names))
+        print(f"{'Version':<{width}}  Sharpe  After haircut  p-value  Adjusted p  ({args.method}, {len(names)} tests)")
+        order = sorted(range(len(names)), key=lambda i: -cuts[i].sharpe)
+        for i in order:
+            cut = cuts[i]
+            print(f"{str(names[i]):<{width}}  {cut.sharpe:6.3f}  {cut.adjusted:13.3f}  {cut.p_value:7.4f}  {cut.adjusted_p:10.4f}")
+        return
+    if args.sharpe is None or args.periods is None or args.tries is None:
+        raise ValueError("give --sharpe, --periods and --tries, or a file with --file")
+    method = "bonferroni" if args.method == "bhy" else args.method
+    cut = haircut_sharpe(args.sharpe, args.periods, args.tries, method)
+    rows = [("Sharpe ratio", f"{cut.sharpe:g} over {args.periods:g} periods, t-statistic {cut.sharpe * args.periods ** 0.5:.2f}"),
+            ("p-value, one test", f"{cut.p_value:.4f}"),
+            (f"p-value, {args.tries:,} tests", f"{cut.adjusted_p:.4f} ({method})"),
+            ("After the haircut", f"{cut.adjusted:.3f}, a cut of {cut.haircut:.0%}")]
+    width = max(len(label) for label, _ in rows) + 1
+    for label, value in rows:
+        print(f"{label + ':':<{width}}  {value}")
 
 
 def _cmd_size(args):
@@ -114,7 +156,9 @@ def build_parser():
     shared.add_argument("--html", metavar="FILE", help="also save a report with charts")
     shared.add_argument("--json", action="store_true", help="print JSON instead of text")
     shared.add_argument("--samples", type=int, default=5000, help="bootstrap resamples, default 5000")
-    shared.add_argument("--block", type=float, help="average bootstrap block length, default cube root of the rows")
+    shared.add_argument("--block", type=_block,
+                        help='average bootstrap block length, or "auto" to choose it from the data. '
+                             "Default: cube root of the rows")
     shared.add_argument("--seed", type=int, default=0, help="random seed, default 0")
 
     check = commands.add_parser("check", parents=[shared], help="check one list of trades")
@@ -128,7 +172,24 @@ def build_parser():
     compare = commands.add_parser("compare", parents=[shared], help="check the best of many versions")
     compare.add_argument("--blocks", type=int, default=16, help="pieces for the overfitting test, default 16")
     compare.add_argument("--steps", type=int, default=5, help="walk-forward steps, default 5")
+    compare.add_argument("--groups", type=int, default=6, help="pieces for purged cross-validation, default 6")
+    compare.add_argument("--test-groups", type=int, default=2, help="pieces held out in each split, default 2")
+    compare.add_argument("--horizon", type=int, default=0,
+                         help="rows each result depends on after its own, such as a holding period. "
+                              "Training rows this close to held-out rows are purged. Default 0")
+    compare.add_argument("--embargo", type=int, default=0,
+                         help="further training rows to drop after each held-out piece, default 0")
     compare.set_defaults(run=_cmd_compare)
+
+    cut = commands.add_parser("haircut", help="Sharpe ratio after correcting for many tries")
+    cut.add_argument("--sharpe", type=float, help="Sharpe ratio of the version you kept")
+    cut.add_argument("--periods", type=float,
+                     help="periods behind it: trades or days for a per-trade or daily ratio, years for an annual one")
+    cut.add_argument("--tries", type=int, help="versions tested in all")
+    cut.add_argument("--file", help="CSV of every version instead, one per column, as for compare")
+    cut.add_argument("--method", choices=("bonferroni", "sidak", "holm", "bh", "bhy"), default="bhy",
+                     help="correction, default bhy with --file and bonferroni without")
+    cut.set_defaults(run=_cmd_haircut)
 
     market = argparse.ArgumentParser(add_help=False)
     market.add_argument("--symbol", default="MNQ", help="contract, default MNQ")
